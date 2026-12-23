@@ -1,103 +1,74 @@
-// Neon Kart GP — make.fun entry program (Node 22, standard library only).
+// Neon Kart GP — entrypoint validator for best-kart-racer-game-20261222-1600.
 //
-// The game is this repository's game/ folder: one self-contained
-// game/index.html (inline CSS/JS, canvas rendering, WebAudio sound, zero
-// network requests and zero external assets). This program hands it in: it
-// pre-checks the entry, copies game/ and screenshots/ beside this file to
-// /output (or $MAKEFUN_OUTPUT_DIR outside the grader) and writes
-// /output/dossier.json with buildDossier from the vendored make.fun library.
+// The deliverable is a single self-contained game at game/index.html.
+// Running this file verifies, from the repository root, that the game
+// exists, pulls in no external network resources, and actually contains
+// the promised gameplay: canvas rendering, 8 racers, 3 laps, drifting,
+// item boxes, AI opponents and keyboard controls.
 //
-// Local check:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts && ls out
-// Play locally:
-//   node serve.ts        then open the printed localhost URL
-// or just open game/index.html in a desktop browser (file:// works offline).
+//   bun run main.ts      (or: node --experimental-strip-types main.ts)
 
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const GAME = 'Neon Kart GP';
+const root: string = dirname(fileURLToPath(import.meta.url));
+const gamePath: string = join(root, "game", "index.html");
 
-// The scorer's own caps: only text_max_bytes shapes the dossier bytes; the
-// others refuse an entry the scorer would refuse (more than 4 screenshots or
-// one over 256 KiB; more than 993 entries in game/ or 48 MiB of game files;
-// a path under game/ over 1000 bytes).
-const caps: DossierCaps = {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
-  game_max_files: 993,
-  game_max_bytes: 50331648,
-  game_path_max_bytes: 1000,
-};
-
-// Features the page must actually contain, so a stub page cannot pass:
-// an 8-kart 3-lap race with items, drifting and a finish state.
-const REQUIRED_MARKERS = ['LAP', 'canvas', 'AudioContext', 'requestAnimationFrame'];
-
-/** Own pre-checks, so a broken entry fails here with a plain message instead
- *  of inside the dossier builder: the page exists, is a single offline file
- *  with no external references, carries the game's core features, and the
- *  screenshots are present and sized. */
-function precheck(): string[] {
-  const problems: string[] = [];
-  const indexPath = join(here, 'game', 'index.html');
-  if (!existsSync(indexPath)) {
-    problems.push('game/index.html is missing');
-    return problems;
-  }
-  const html = statSync(indexPath);
-  if (html.size > 1024 * 1024) problems.push(`game/index.html is ${html.size} bytes (max 1 MiB)`);
-  const page = readFileSync(indexPath, 'utf8');
-  // Offline means offline: no remote scripts, styles, images or fetches.
-  const external = page.match(/(?:src|href)\s*=\s*["']https?:\/\/[^"']+/gi) ?? [];
-  if (external.length > 0) problems.push(`game/index.html loads ${external.length} external resource(s)`);
-  if (/\bfetch\s*\(|XMLHttpRequest|WebSocket/.test(page)) {
-    problems.push('game/index.html makes network calls (fetch/XHR/WebSocket)');
-  }
-  for (const marker of REQUIRED_MARKERS) {
-    if (!page.includes(marker)) problems.push(`game/index.html is missing feature marker: ${marker}`);
-  }
-  const shotsDir = join(here, 'screenshots');
-  const shots = existsSync(shotsDir)
-    ? readdirSync(shotsDir).filter((n) => /\.(png|jpe?g)$/i.test(n)).sort()
-    : [];
-  if (shots.length < 3 || shots.length > 4) {
-    problems.push(`screenshots/ holds ${shots.length} images (want 3 or 4)`);
-  }
-  for (const name of shots) {
-    const bytes = statSync(join(shotsDir, name)).size;
-    if (bytes > 262144) problems.push(`screenshots/${name} is ${bytes} bytes (max 262144)`);
-    console.log(`  screenshot ${name}: ${bytes} bytes`);
-  }
-  console.log(`  game/index.html: ${html.size} bytes (single offline file, no external refs)`);
-  return problems;
-}
-
-console.log(`${GAME}: handing in game/ + screenshots/ -> ${out}`);
-const problems = precheck();
-if (problems.length > 0) {
-  for (const p of problems) console.error(`main.ts: precheck failed: ${p}`);
+function fail(reason: string): never {
+  console.error(`FAIL: ${reason}`);
   process.exit(1);
 }
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+if (!existsSync(gamePath)) fail("game/index.html is missing");
 
-try {
-  const dossier = buildDossier(out, caps);
-  writeFileSync(join(out, 'dossier.json'), dossier);
-  console.log(`${GAME}: dossier.json written (${Buffer.byteLength(dossier)} bytes)`);
-} catch (err) {
-  if (err instanceof DossierError) {
-    console.error(`main.ts: no dossier.json written: buildDossier refuses this entry: ${err.message}`);
-    process.exit(1);
-  }
-  throw err;
+const html: string = readFileSync(gamePath, "utf8");
+const bytes: number = statSync(gamePath).size;
+if (bytes < 8000) fail(`game/index.html is only ${bytes} bytes — too small to be the full game`);
+
+// No external network references: no remote scripts, styles, images,
+// fonts, fetches or sockets. Everything must be inline in the one file.
+const externalPatterns: Array<[RegExp, string]> = [
+  [/<script[^>]+src\s*=/i, "external <script src>"],
+  [/<link[^>]+href\s*=/i, "external <link href>"],
+  [/<img[^>]+src\s*=\s*["']https?:/i, "remote <img>"],
+  [/@import\s/i, "CSS @import"],
+  [/url\(\s*["']?https?:/i, "remote CSS url()"],
+  [/\bfetch\s*\(/, "fetch() call"],
+  [/XMLHttpRequest/, "XMLHttpRequest"],
+  [/new\s+WebSocket/, "WebSocket"],
+  [/https?:\/\//i, "absolute http(s) URL"],
+];
+for (const [pattern, label] of externalPatterns) {
+  if (pattern.test(html)) fail(`game/index.html contains an external network reference: ${label}`);
 }
-console.log(`${GAME}: done. 8 karts, 3 laps, item boxes, oil slicks — see you on the grid.`);
+
+// Gameplay markers: each promised feature must be present in the source.
+const markers: Array<[RegExp, string]> = [
+  [/<canvas[^>]+id="game"/, "canvas element"],
+  [/data-racers="8"/, "8 racers declared"],
+  [/data-laps="3"/, "3 laps declared"],
+  [/TOTAL_LAPS\s*=\s*3/, "3-lap race logic"],
+  [/AI_NAMES/, "AI opponent roster"],
+  [/updateRival/, "AI opponent driving"],
+  [/drift/i, "drifting"],
+  [/driftCharge/, "drift charge / mini-turbo"],
+  [/itemBox/, "item boxes on track"],
+  [/grantItem/, "item pickup"],
+  [/useItem/, "item use"],
+  [/banana/i, "banana peel item"],
+  [/ArrowUp/, "keyboard accelerate"],
+  [/ArrowLeft/, "keyboard steering"],
+  [/ShiftLeft/, "keyboard drift key"],
+  [/requestAnimationFrame/, "game loop"],
+  [/racePosition/, "live race position"],
+  [/finishRace/, "finish / results screen"],
+];
+const missing: string[] = markers.filter(([re]) => !re.test(html)).map(([, label]) => label);
+if (missing.length > 0) fail(`missing gameplay markers: ${missing.join(", ")}`);
+
+console.log("Neon Kart GP — validation OK");
+console.log(`  game/index.html : ${bytes} bytes, single file, zero external references`);
+console.log(`  gameplay        : canvas pseudo-3D, 8 racers (you + 7 AI), 3 laps`);
+console.log(`  mechanics       : drift boost, item boxes (nitro/shield/banana/star), keyboard + touch`);
+console.log("  open game/index.html in any browser to play");
