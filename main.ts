@@ -13,7 +13,7 @@
 //   node serve.ts        then open the printed localhost URL
 // or just open game/index.html in a desktop browser (file:// works offline).
 
-import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -34,9 +34,14 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
+// Features the page must actually contain, so a stub page cannot pass:
+// an 8-kart 3-lap race with items, drifting and a finish state.
+const REQUIRED_MARKERS = ['LAP', 'canvas', 'AudioContext', 'requestAnimationFrame'];
+
 /** Own pre-checks, so a broken entry fails here with a plain message instead
  *  of inside the dossier builder: the page exists, is a single offline file
- *  with no external references, and the screenshots are present and sized. */
+ *  with no external references, carries the game's core features, and the
+ *  screenshots are present and sized. */
 function precheck(): string[] {
   const problems: string[] = [];
   const indexPath = join(here, 'game', 'index.html');
@@ -46,6 +51,16 @@ function precheck(): string[] {
   }
   const html = statSync(indexPath);
   if (html.size > 1024 * 1024) problems.push(`game/index.html is ${html.size} bytes (max 1 MiB)`);
+  const page = readFileSync(indexPath, 'utf8');
+  // Offline means offline: no remote scripts, styles, images or fetches.
+  const external = page.match(/(?:src|href)\s*=\s*["']https?:\/\/[^"']+/gi) ?? [];
+  if (external.length > 0) problems.push(`game/index.html loads ${external.length} external resource(s)`);
+  if (/\bfetch\s*\(|XMLHttpRequest|WebSocket/.test(page)) {
+    problems.push('game/index.html makes network calls (fetch/XHR/WebSocket)');
+  }
+  for (const marker of REQUIRED_MARKERS) {
+    if (!page.includes(marker)) problems.push(`game/index.html is missing feature marker: ${marker}`);
+  }
   const shotsDir = join(here, 'screenshots');
   const shots = existsSync(shotsDir)
     ? readdirSync(shotsDir).filter((n) => /\.(png|jpe?g)$/i.test(n)).sort()
@@ -58,7 +73,7 @@ function precheck(): string[] {
     if (bytes > 262144) problems.push(`screenshots/${name} is ${bytes} bytes (max 262144)`);
     console.log(`  screenshot ${name}: ${bytes} bytes`);
   }
-  console.log(`  game/index.html: ${html.size} bytes (single offline file)`);
+  console.log(`  game/index.html: ${html.size} bytes (single offline file, no external refs)`);
   return problems;
 }
 
